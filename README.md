@@ -486,3 +486,572 @@ Hasil:
 <img src="assets/Modul5_12.png" width="450">  
 <img src="assets/Modul5_12Tes.png" width="450">
 
+
+### Soal 13 (Brankas Balthasar)
+
+Melakukan konfigurasi firewall pada Magi-Balthasar untuk membatasi akses TCP port `5000` dan `5001`. Akses hanya diberikan kepada Magi-Casper dan seluruh Pilot berdasarkan IP address masing-masing. Node lainnya akan ditolak menggunakan `REJECT` dengan TCP Reset sehingga koneksi langsung mendapatkan respons penolakan tanpa menunggu timeout.
+
+```bash
+# Magi-Balthasar
+IP_CASPER="10.87.4.58"
+IP_UNIT01="10.87.4.66"
+IP_UNIT02="10.87.4.67"
+IP_UNIT00="10.87.4.68"
+IP_SACHIEL="10.87.3.130"
+
+iptables -F
+iptables -X
+iptables -P INPUT ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT ACCEPT
+
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+for IP in "$IP_CASPER" "$IP_UNIT01" "$IP_UNIT02" "$IP_UNIT00" "$IP_SACHIEL"; do
+    iptables -A INPUT -p tcp -s "$IP" --dport 5000 -j ACCEPT
+    iptables -A INPUT -p tcp -s "$IP" --dport 5001 -j ACCEPT
+done
+
+iptables -A INPUT -p tcp --dport 5000 -j REJECT --reject-with tcp-reset
+iptables -A INPUT -p tcp --dport 5001 -j REJECT --reject-with tcp-reset
+```
+
+Menjalankan listener pada port 5000 dan 5001 di Magi-Balthasar:
+
+```bash
+nohup sh -c 'while true; do nc -l -p 5000; done' >/tmp/nc5000.log 2>&1 &
+nohup sh -c 'while true; do nc -l -p 5001; done' >/tmp/nc5001.log 2>&1 &
+
+iptables -L INPUT -v -n
+```
+
+Cek atau Tes Koneksi:
+
+```bash
+# Unit-01
+nc -vz 10.87.4.59 5000
+nc -vz 10.87.4.59 5001
+
+# Lilith
+nc -vz 10.87.4.59 5000
+nc -vz 10.87.4.59 5001
+
+# Magi-Melchior
+nc -vz 10.87.4.59 5000
+nc -vz 10.87.4.59 5001
+
+# Magi-Balthasar
+ping -c 3 8.8.8.8
+```
+
+Pengujian dilakukan untuk memastikan Unit-01 dapat mengakses kedua port, sedangkan Lilith dan Magi-Melchior mendapatkan `Connection refused`. Magi-Balthasar juga tetap dapat mengakses internet karena paket balasan dari koneksi keluar diizinkan.
+
+Hasil:
+
+<img width="684" height="608" alt="soal_13 (4)" src="https://github.com/user-attachments/assets/b8c0b0a4-14b7-432e-b821-209efbfa3639" />
+<img width="702" height="237" alt="soal_13 (3)" src="https://github.com/user-attachments/assets/35a80348-8caa-4c6e-9354-a66477bd4565" />
+<img width="1106" height="439" alt="soal_13 (2)" src="https://github.com/user-attachments/assets/fababdd3-f951-4ec4-ab08-ff44ac11e41f" />
+<img width="744" height="363" alt="soal_13 (1)" src="https://github.com/user-attachments/assets/be7aad51-74c2-4e47-9403-d9eed55f42d1" />
+<img width="737" height="575" alt="soal_13 (5)" src="https://github.com/user-attachments/assets/1090ae2e-71a9-44ba-91eb-3142d5d2fbbf" />
+
+
+---
+
+### Soal 14 (Jam Kunjungan Sang Pinguin)
+
+Melakukan pembatasan akses ICMP dan TCP port 80 pada node Pen-Pen berdasarkan kategori pengguna, hari, dan jam kunjungan menggunakan modul `time` pada iptables. Pilot hanya diperbolehkan mengakses Pen-Pen pada hari Senin sampai Jumat pukul 08.00–16.00 WIB, sedangkan Staf Geofront diperbolehkan setiap hari pukul 17.00–23.00 WIB. Node yang termasuk Dummy System selalu ditolak tanpa memperhatikan jadwal.
+
+Karena konfigurasi menggunakan UTC, waktu WIB dikurangi 7 jam.
+
+```bash
+# Pen-Pen
+PILOT_START="01:00"
+PILOT_STOP="09:00"
+PILOT_DAYS="Mon,Tue,Wed,Thu,Fri"
+
+STAF_START="10:00"
+STAF_STOP="16:00"
+
+IP_PILOT=("10.87.4.66" "10.87.4.67" "10.87.4.68" "10.87.3.130")
+IP_STAF=("10.87.4.74" "10.87.4.75")
+IP_DUMMY=("10.87.4.51" "10.87.4.50" "10.87.4.102")
+
+iptables -F
+iptables -X
+iptables -P INPUT ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT ACCEPT
+
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+for IP in "${IP_DUMMY[@]}"; do
+    iptables -A INPUT -s "$IP" -p icmp --icmp-type echo-request -j DROP
+    iptables -A INPUT -s "$IP" -p tcp --dport 80 -j REJECT --reject-with tcp-reset
+done
+
+for IP in "${IP_PILOT[@]}"; do
+    iptables -A INPUT -s "$IP" -p icmp --icmp-type echo-request -m time --timestart "$PILOT_START" --timestop "$PILOT_STOP" --weekdays "$PILOT_DAYS" -j ACCEPT
+    iptables -A INPUT -s "$IP" -p tcp --dport 80 -m time --timestart "$PILOT_START" --timestop "$PILOT_STOP" --weekdays "$PILOT_DAYS" -j ACCEPT
+    iptables -A INPUT -s "$IP" -p icmp --icmp-type echo-request -j DROP
+    iptables -A INPUT -s "$IP" -p tcp --dport 80 -j REJECT --reject-with tcp-reset
+done
+
+for IP in "${IP_STAF[@]}"; do
+    iptables -A INPUT -s "$IP" -p icmp --icmp-type echo-request -m time --timestart "$STAF_START" --timestop "$STAF_STOP" -j ACCEPT
+    iptables -A INPUT -s "$IP" -p tcp --dport 80 -m time --timestart "$STAF_START" --timestop "$STAF_STOP" -j ACCEPT
+    iptables -A INPUT -s "$IP" -p icmp --icmp-type echo-request -j DROP
+    iptables -A INPUT -s "$IP" -p tcp --dport 80 -j REJECT --reject-with tcp-reset
+done
+```
+
+Menjalankan layanan TCP port 80:
+
+```bash
+nohup sh -c 'while true; do echo "Welcome to Pen-Pen" | nc -l -p 80 -q 1; done' >/dev/null 2>&1 &
+
+iptables -L INPUT -v -n
+date -u
+```
+
+Cek atau Tes Koneksi:
+
+```bash
+# Unit-01
+ping -c 3 10.87.3.194
+nc -w 2 10.87.3.194 80
+
+# Lilith
+ping -c 3 10.87.3.194
+nc -w 2 10.87.3.194 80
+
+# Spy
+ping -c 3 10.87.3.194
+nc -w 2 -vz 10.87.3.194 80
+```
+
+Pengujian dilakukan dalam dua kondisi, yaitu ketika waktu akses berada dalam jadwal yang diperbolehkan dan ketika berada di luar jadwal. Pilot dan Staf Geofront diharapkan dapat mengakses Pen-Pen sesuai jadwal masing-masing, sedangkan Spy tetap tidak dapat mengakses Pen-Pen pada kedua kondisi.
+
+Setelah pengujian selesai, konfigurasi waktu dikembalikan ke jadwal asli sesuai ketentuan soal.
+
+Hasil:
+
+<img width="623" height="348" alt="Soal_14" src="https://github.com/user-attachments/assets/9f7645dc-ce9e-4c4a-adaa-11cc977b711e" />
+<img width="665" height="299" alt="Soal_14 (6)" src="https://github.com/user-attachments/assets/c0b1e80e-a955-4214-8eed-30fa1ab7cc95" />
+<img width="664" height="163" alt="Soal_14 (5)" src="https://github.com/user-attachments/assets/d14cb4b6-b3bd-44be-ab6a-7974287d9964" />
+<img width="825" height="276" alt="Soal_14 (4)" src="https://github.com/user-attachments/assets/f66ac1ed-35f9-4473-9b84-2cade006ab68" />
+<img width="638" height="361" alt="Soal_14 (3)" src="https://github.com/user-attachments/assets/152b579e-a9fa-4661-a121-c046041e0db7" />
+<img width="626" height="230" alt="Soal_14 (2)" src="https://github.com/user-attachments/assets/87fa8177-2ec4-4288-96f4-1b183c3306ef" />
+<img width="635" height="240" alt="Soal_14 (1)" src="https://github.com/user-attachments/assets/522f2aa8-3d5c-4583-8a5f-884f32fb7b94" />
+
+
+---
+
+### Soal 15 (Banjir Ping di Pusat Komando)
+
+Melakukan konfigurasi firewall pada Tokyo3-Core untuk membatasi jumlah paket ICMP echo-request yang masuk. Pembatasan dilakukan menggunakan modul `limit` pada iptables dengan batas 5 paket per detik dan `limit-burst` sebesar 5 paket.
+
+Paket yang melebihi batas akan dibuang menggunakan `DROP`, sedangkan koneksi normal dan paket balasan dari koneksi keluar tetap diperbolehkan.
+
+```bash
+# Tokyo3-Core
+iptables -F
+iptables -X
+iptables -P INPUT ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT ACCEPT
+
+iptables -A INPUT -i lo -j ACCEPT
+
+iptables -A INPUT -p icmp --icmp-type echo-request -m limit --limit 5/sec --limit-burst 5 -j ACCEPT
+
+iptables -A INPUT -p icmp --icmp-type echo-request -j DROP
+
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+```
+
+Cek atau Tes Ping:
+
+```bash
+# Tokyo3-Core
+iptables -L INPUT -v -n
+
+# Lilith
+ping -i 3 -c 5 10.87.4.106
+
+# Tokyo3-Core
+ping -c 15 8.8.8.8
+```
+
+Pengujian pembatasan ICMP dilakukan pada lingkungan simulasi praktikum GNS3. Counter pada rule `DROP` digunakan untuk mengetahui jumlah paket yang melebihi batas. Ping dengan interval normal diharapkan tetap berhasil dan konektivitas keluar dari Tokyo3-Core tidak terganggu.
+
+Hasil:
+
+<img width="694" height="709" alt="Soal_15 (1)" src="https://github.com/user-attachments/assets/dcc17cb6-5cfe-4da9-ac63-6d4019cea526" />
+<img width="1287" height="863" alt="Soal_15 (3)" src="https://github.com/user-attachments/assets/0fd69adf-29f8-474b-99be-443d9da003b9" />
+<img width="702" height="256" alt="Soal_15 (2)" src="https://github.com/user-attachments/assets/2b047557-7af3-49b4-b0e9-8cb5adb1d31e" />
+
+
+---
+
+### Soal 16 (Pencuri yang Mencoba Setiap Pintu)
+
+Melakukan konfigurasi firewall pada Tokyo3-Core untuk mencatat dan menolak koneksi dari Dummy-Plug menuju port sensitif, yaitu port 22, 23, dan 3306.
+
+Target `LOG` digunakan untuk mencatat paket dengan prefix `SCAN-NERV:`, kemudian target `REJECT` digunakan untuk menolak koneksi. Konfigurasi ini digabungkan dengan pembatasan ICMP pada Soal 15 agar aturan sebelumnya tetap berjalan.
+
+```bash
+# Tokyo3-Core
+IP_DUMMY="10.87.4.51"
+
+iptables -F
+iptables -X
+iptables -P INPUT ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT ACCEPT
+
+iptables -A INPUT -i lo -j ACCEPT
+
+iptables -A INPUT -p icmp --icmp-type echo-request -m limit --limit 5/sec --limit-burst 5 -j ACCEPT
+iptables -A INPUT -p icmp --icmp-type echo-request -j DROP
+
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+for PORT in 22 23 3306; do
+    iptables -A INPUT -p tcp -s "$IP_DUMMY" --dport "$PORT" -j LOG --log-prefix "SCAN-NERV: " --log-level 4
+    iptables -A INPUT -p tcp -s "$IP_DUMMY" --dport "$PORT" -j REJECT --reject-with tcp-reset
+done
+```
+
+Menjalankan layanan normal pada port 80 dan 8080:
+
+```bash
+nohup sh -c 'while true; do echo "Welcome to Tokyo3-Core" | nc -l -p 80 -q 1; done' >/dev/null 2>&1 &
+
+nohup sh -c 'while true; do echo "syifa imutz" | nc -l -p 8080 -q 1; done' >/dev/null 2>&1 &
+```
+
+Cek atau Tes Koneksi:
+
+```bash
+# Dummy-Plug
+nc -w 2 -vz 10.87.4.106 22
+nc -w 2 -vz 10.87.4.106 23
+nc -w 2 -vz 10.87.4.106 3306
+
+nc -w 2 10.87.4.106 80
+nc -w 2 10.87.4.106 8080
+
+# Lilith
+nc -w 2 10.87.4.106 80
+nc -w 2 10.87.4.106 8080
+
+# Tokyo3-Core
+iptables -L INPUT -v -n
+```
+
+Koneksi dari Dummy-Plug menuju port 22, 23, dan 3306 diharapkan mendapatkan `Connection refused`. Sementara itu, port 80 dan 8080 tetap dapat diakses. Counter pada rule `LOG` dan `REJECT` digunakan untuk memverifikasi bahwa aturan firewall bekerja.
+
+Hasil:
+
+<img width="1311" height="290" alt="Soal_16 (2)" src="https://github.com/user-attachments/assets/7e49f2c4-b0a5-47e4-bd38-3b0a195bc790" />
+<img width="393" height="122" alt="Soal_16 (1)" src="https://github.com/user-attachments/assets/75465a56-35a1-4e32-b900-f60f1bd62387" />
+<img width="658" height="250" alt="Soal_16 (3)" src="https://github.com/user-attachments/assets/95d1b8a8-3cf5-4af6-890a-104c40429c44" />
+
+
+---
+
+### Soal 17 (Sihir Hitam di Jalur Paket)
+
+Melakukan konfigurasi Destination Network Address Translation (DNAT) pada router Fuyutsuki dalam topologi simulasi GNS3. Konfigurasi ini bertujuan untuk mendemonstrasikan perubahan alamat tujuan paket TCP dari Magi-Casper yang awalnya menuju Zeruel menjadi menuju Pen-Pen.
+
+Aturan DNAT ditempatkan pada chain `PREROUTING` dalam tabel `nat`. Pengalihan hanya berlaku untuk protokol TCP sehingga paket ICMP tetap menggunakan alamat tujuan semula.
+
+Konfigurasi lengkap terdapat pada file [Soal_17.sh](./Soal_17.sh).
+
+Cek konfigurasi:
+
+```bash
+# Fuyutsuki
+iptables -t nat -L PREROUTING -v -n
+conntrack -L
+
+# Magi-Casper
+ping -c 3 10.87.4.82
+```
+
+Pengujian dilakukan menggunakan layanan TCP port 9000 pada node Pen-Pen dan Zeruel di lingkungan simulasi. Paket TCP yang sesuai dengan aturan DNAT diharapkan diterima oleh Pen-Pen, sedangkan paket ICMP tetap diterima oleh Zeruel.
+
+Tabel `conntrack` digunakan untuk memeriksa informasi koneksi sebelum dan sesudah translasi alamat.
+
+Hasil:
+
+<img width="411" height="148" alt="Soal_17 (4)" src="https://github.com/user-attachments/assets/64db2d44-af86-43c1-9805-2d5d165fc1ea" />
+<img width="286" height="120" alt="Soal_17 (3)" src="https://github.com/user-attachments/assets/2973b7f3-51cb-4e34-8d39-682a6755947a" />
+<img width="472" height="194" alt="Soal_17 (2)" src="https://github.com/user-attachments/assets/73f2fb64-2b62-4150-90fb-95f8db2742b0" />
+<img width="622" height="279" alt="Soal_17 (1)" src="https://github.com/user-attachments/assets/9ee3e056-2f14-4eea-9379-04ca18f027b9" />
+<img width="1292" height="290" alt="Soal_17 (5)" src="https://github.com/user-attachments/assets/9f9011b7-9cc5-40f8-8ffd-adc7ee633219" />
+
+
+---
+
+### Soal 18 (Gerbang Monolith dan Radar)
+
+Melakukan konfigurasi firewall pada router Shigeru untuk melindungi zona sensitif Switch-Monolith dan Switch-Radar dari koneksi yang berasal dari luar zona.
+
+Aturan diterapkan pada chain `FORWARD` terhadap paket yang masuk melalui interface `eth0` dari arah Gendou. Paket balasan dari koneksi yang dimulai oleh node dalam zona tetap diizinkan menggunakan `ESTABLISHED,RELATED`.
+
+Pengecualian diberikan kepada subnet Switch-Terminal `10.87.4.56/29` untuk mengirim paket ICMP echo-request.
+
+```bash
+# Shigeru
+IF_GENDOU="eth0"
+SUBNET_TERMINAL="10.87.4.56/29"
+
+iptables -F
+iptables -X
+iptables -P INPUT ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT ACCEPT
+
+iptables -A FORWARD -i "$IF_GENDOU" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+iptables -A FORWARD -i "$IF_GENDOU" -s "$SUBNET_TERMINAL" -p icmp --icmp-type echo-request -j ACCEPT
+
+iptables -A FORWARD -i "$IF_GENDOU" -j DROP
+```
+
+Cek atau Tes Ping:
+
+```bash
+# Magi-Casper
+ping -c 3 10.87.4.82
+
+# Lilith
+ping -c 3 10.87.4.82
+
+# Zeruel
+ping -c 3 10.87.4.74
+ping -c 3 8.8.8.8
+
+# Shigeru
+iptables -L FORWARD -v -n
+```
+
+Ping dari Magi-Casper menuju Zeruel diharapkan berhasil karena Magi-Casper berada pada subnet Switch-Terminal. Ping dari Lilith menuju Zeruel diharapkan gagal karena berasal dari luar zona yang tidak mendapatkan pengecualian.
+
+Zeruel tetap diperbolehkan mengakses jaringan luar dan internet karena paket balasan dari koneksi tersebut telah diizinkan.
+
+Hasil:
+
+<img width="651" height="160" alt="Soal_18 (3)" src="https://github.com/user-attachments/assets/34dc926d-6f76-48bf-ad14-b0c4967119df" />
+<img width="592" height="196" alt="Soal_18 (2)" src="https://github.com/user-attachments/assets/4e5c06df-414b-48d8-b43e-403a56ef6245" />
+<img width="1143" height="261" alt="Soal_18 (1)" src="https://github.com/user-attachments/assets/5638df39-dbac-4e8c-b647-5417e33bdddb" />
+<img width="653" height="367" alt="Soal_18 (4)" src="https://github.com/user-attachments/assets/a2ef51c5-74d1-4568-a379-a343402fee57" />
+
+
+---
+
+### Soal 19 (Hukuman untuk Sang Pengkhianat)
+
+Melakukan simulasi isolasi node Armisael menggunakan firewall pada router Shigeru dan node Zeruel. Armisael memiliki IP address `10.87.4.83` dan MAC address `02:42:96:f9:2b:00`.
+
+Konfigurasi pada Shigeru menggunakan chain `INPUT`, `OUTPUT`, dan `FORWARD` untuk membatasi komunikasi Armisael dengan gateway dan jaringan luar. Sementara itu, konfigurasi pada Zeruel digunakan untuk membatasi komunikasi antarnode yang berada pada satu switch.
+
+Aturan isolasi ditambahkan sebelum aturan perlindungan zona sensitif pada Soal 18 agar kedua konfigurasi tetap berjalan.
+
+Konfigurasi lengkap terdapat pada file [SOal_19.sh](./SOal_19.sh).
+
+Cek konfigurasi firewall:
+
+```bash
+# Shigeru
+iptables -L -v -n
+
+# Zeruel
+iptables -L -v -n
+```
+
+Cek atau Tes Ping:
+
+```bash
+# Armisael
+ping -c 2 8.8.8.8
+ping -c 2 10.87.4.82
+ping -c 2 10.87.4.74
+
+# Zeruel
+ping -c 2 8.8.8.8
+ping -c 2 10.87.4.74
+```
+
+Pengujian dilakukan untuk memastikan komunikasi Armisael dengan node yang diuji terblokir tanpa memasang aturan firewall langsung pada Armisael. Koneksi normal dari Zeruel menuju Lilith dan internet diharapkan tetap berjalan.
+
+Isolasi ini diuji pada cakupan topologi praktikum dan tidak secara otomatis membuktikan bahwa seluruh komunikasi Layer 2 pada switch telah terblokir.
+
+Hasil:
+
+<img width="631" height="385" alt="Soal_19 (3)" src="https://github.com/user-attachments/assets/919a0e4a-6dc1-41c2-8c69-60ede3e62cc0" />
+<img width="345" height="94" alt="Soal_19 (2)" src="https://github.com/user-attachments/assets/7c7a0d50-aeb2-4b46-8a5d-d3491d833f73" />
+<img width="826" height="495" alt="Soal_19 (1)" src="https://github.com/user-attachments/assets/54564634-8f75-49d1-8cda-8f174842b54c" />
+<img width="743" height="71" alt="Soal_19 (4)" src="https://github.com/user-attachments/assets/1a10be16-4f19-4ae9-94c5-896f21e717df" />
+
+
+---
+
+### Soal 20 (Babak Final: Uji Kebakaran Geofront)
+
+Melakukan simulasi pemulihan konfigurasi firewall, NAT, dan routing pada tiga node, yaitu Shigeru, Fuyutsuki, dan Tokyo3-Core.
+
+Konfigurasi firewall disimpan menggunakan `iptables-save` dan dikembalikan menggunakan `iptables-restore`. Pemulihan rute statis menggunakan `ip route replace` agar konfigurasi bersifat idempoten, yaitu dapat dijalankan berulang kali tanpa menghasilkan duplikasi rute.
+
+#### Shigeru
+
+Menyimpan konfigurasi firewall:
+
+```bash
+iptables-save > /root/shigeru.rules
+```
+
+Konfigurasi pemulihan rute:
+
+```bash
+#!/bin/bash
+
+ip route replace default via 10.87.4.153 dev eth0
+ip route replace 10.87.4.88/29 via 10.87.4.158 dev eth1
+```
+
+Pemulihan konfigurasi:
+
+```bash
+iptables-restore < /root/shigeru.rules
+bash /root/shigeru.sh
+
+iptables -S
+iptables -t nat -S
+ip route
+```
+
+Hasil:
+
+<!-- Masukkan screenshot pemulihan Shigeru -->
+
+#### Fuyutsuki
+
+Menyimpan konfigurasi firewall beserta aturan NAT:
+
+```bash
+iptables-save > /root/fuyutsuki.rules
+```
+
+Konfigurasi pemulihan rute:
+
+```bash
+#!/bin/bash
+
+ip route replace default via 10.87.4.161 dev eth0
+ip route replace 10.87.3.192/27 via 10.87.4.166 dev eth2
+ip route replace 10.87.4.72/29 via 10.87.4.170 dev eth1
+```
+
+Pemulihan konfigurasi:
+
+```bash
+iptables-restore < /root/fuyutsuki.rules
+bash /root/fuyutsuki.sh
+
+iptables -S
+iptables -t nat -S
+ip route
+```
+
+Hasil:
+
+<!-- Masukkan screenshot pemulihan Fuyutsuki -->
+
+#### Tokyo3-Core
+
+Menyimpan konfigurasi firewall:
+
+```bash
+iptables-save > /root/tokyo3-core.rules
+```
+
+Konfigurasi pemulihan rute:
+
+```bash
+#!/bin/bash
+
+ip route replace default via 10.87.4.105 dev eth0
+```
+
+Pemulihan konfigurasi:
+
+```bash
+iptables-restore < /root/tokyo3-core.rules
+bash /root/tokyo3-core.sh
+
+iptables -S
+iptables -t nat -S
+ip route
+```
+
+Hasil:
+
+<!-- Masukkan screenshot pemulihan Tokyo3-Core -->
+
+#### Pengujian Idempotensi
+
+Pemulihan dilakukan sebanyak dua kali pada masing-masing node. Jumlah baris konfigurasi firewall, NAT, dan daftar routing dibandingkan antara pemulihan pertama dan kedua.
+
+```bash
+echo "Jumlah baris filter: $(iptables -S | wc -l)"
+echo "Jumlah baris nat   : $(iptables -t nat -S | wc -l)"
+
+ip route
+```
+
+Jumlah baris aturan dan daftar routing pada kedua pemulihan diharapkan identik. Selain jumlah baris, isi konfigurasi juga perlu dibandingkan untuk memastikan tidak terjadi perubahan aturan.
+
+Cek atau Tes Ping:
+
+```bash
+# Magi-Casper
+ping -c 2 10.87.4.82
+ping -c 2 10.87.4.74
+ping -c 2 8.8.8.8
+
+# Lilith
+ping -c 2 10.87.4.82
+
+# Zeruel
+ping -c 2 8.8.8.8
+
+# Tokyo3-Core
+ping -c 2 8.8.8.8
+
+# Dummy-Plug
+nc -w 2 -vz 10.87.4.106 22
+```
+
+Pengujian dilakukan untuk memastikan konfigurasi routing, perlindungan zona sensitif, DNAT, dan firewall Tokyo3-Core kembali berfungsi sesuai ketentuan soal sebelumnya.
+
+Hasil:
+
+<img width="638" height="293" alt="Soal_20 (1)" src="https://github.com/user-attachments/assets/b563c6a2-2075-46d2-adf1-c2ae15286b09" />
+<img width="664" height="81" alt="Soal_20 (14)" src="https://github.com/user-attachments/assets/b89cd130-163d-4d3e-9e96-545392565e4d" />
+<img width="612" height="230" alt="Soal_20 (13)" src="https://github.com/user-attachments/assets/b6adac90-4b32-47f0-b99c-6dc992d6c009" />
+<img width="655" height="233" alt="Soal_20 (12)" src="https://github.com/user-attachments/assets/c4aaeda7-1521-46b8-acc5-d2a2e1eb1c9b" />
+<img width="802" height="42" alt="Soal_20 (11)" src="https://github.com/user-attachments/assets/30569823-0862-488c-a531-9c2cd780d98d" />
+<img width="360" height="86" alt="Soal_20 (10)" src="https://github.com/user-attachments/assets/f70ef55b-7259-49cb-b946-772727eede96" />
+<img width="618" height="347" alt="Soal_20 (9)" src="https://github.com/user-attachments/assets/df16fa9d-d9d5-45db-916a-d6e52ad34e4b" />
+<img width="646" height="330" alt="Soal_20 (8)" src="https://github.com/user-attachments/assets/b9bd26db-d6c1-40be-b452-673c76ad4a6b" />
+<img width="549" height="324" alt="Soal_20 (7)" src="https://github.com/user-attachments/assets/237c57f2-995f-42d4-b83d-22c796a77dc9" />
+<img width="602" height="257" alt="Soal_20 (6)" src="https://github.com/user-attachments/assets/1c87bebf-3b40-4f66-a43b-3b0911b5990d" />
+<img width="666" height="145" alt="Soal_20 (5)" src="https://github.com/user-attachments/assets/4a076c97-5961-4962-aaba-57881f5247a7" />
+<img width="590" height="175" alt="Soal_20 (4)" src="https://github.com/user-attachments/assets/5f1134e6-1a94-4d3f-92d7-003e704b0305" />
+<img width="612" height="176" alt="Soal_20 (3)" src="https://github.com/user-attachments/assets/58f6111d-9da6-4c3a-a630-c54010f6cb66" />
+<img width="610" height="294" alt="Soal_20 (2)" src="https://github.com/user-attachments/assets/17a184a4-a57a-44f8-83b0-5e39b0f9e760" />
+
