@@ -1,4 +1,22 @@
 # Magi-Casper
+cat << 'EOF' > /tmp/break_fw.sh
+#!/bin/sh
+if [ "$FORCE" != 1 ]; then case "$(hostname)" in *[Cc]asper*) ;; *) echo "Script ini hanya untuk Magi-Casper."; exit 1;; esac; fi
+[ "$(id -u)" = 0 ] || { echo "Harus root"; exit 1; }
+command -v iptables >/dev/null 2>&1 || { echo "iptables belum terpasang (soal 7)."; exit 1; }
+iptables -P INPUT ACCEPT
+iptables -P OUTPUT ACCEPT
+iptables -F INPUT
+iptables -F OUTPUT
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -p icmp -j DROP
+iptables -A OUTPUT -p udp --dport 53 -j DROP
+iptables -P INPUT DROP
+echo "Script sudah dirusak"
+EOF
+sh /tmp/break_fw.sh
+
+# Perbaikan di Magi-Casper
 cat << 'EOF' > /root/casper.sh
 #!/bin/bash
 grep -q 8.8.8.8 /etc/resolv.conf || echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" > /etc/resolv.conf
